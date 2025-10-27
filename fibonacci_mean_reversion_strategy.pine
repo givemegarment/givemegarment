@@ -1,0 +1,258 @@
+//@version=5
+strategy("Fibonacci Mean Reversion Strategy",
+         shorttitle="FIB MR",
+         overlay=true,
+         initial_capital=10000,
+         default_qty_type=strategy.percent_of_equity,
+         default_qty_value=10,
+         commission_type=strategy.commission.percent,
+         commission_value=0.1,
+         slippage=2)
+
+// ============================================================================
+// INPUTS
+// ============================================================================
+
+// Fibonacci Settings
+lookback = input.int(50, "Swing Lookback Period", minval=10, maxval=200,
+                     tooltip="Number of bars to look back for swing high/low detection")
+fibLevelEntry = input.float(0.618, "Fibonacci Entry Level", minval=0.236, maxval=0.786, step=0.001,
+                            tooltip="Fibonacci level to enter mean reversion trades (0.618 = 61.8% retracement)")
+fibLevelExit = input.float(0.236, "Fibonacci Exit Level", minval=0, maxval=0.5, step=0.001,
+                           tooltip="Fibonacci level to exit trades")
+
+// Risk Management
+riskRewardRatio = input.float(2.5, "Risk/Reward Ratio", minval=1.0, maxval=5.0, step=0.1,
+                              tooltip="Target profit as multiple of stop loss distance")
+stopLossPercent = input.float(2.0, "Stop Loss %", minval=0.5, maxval=5.0, step=0.1,
+                              tooltip="Stop loss percentage from entry")
+useTrailingStop = input.bool(true, "Use Trailing Stop",
+                             tooltip="Enable trailing stop to lock in profits")
+trailingStopPercent = input.float(1.5, "Trailing Stop %", minval=0.5, maxval=3.0, step=0.1)
+
+// Mean Reversion Filter
+useMomentumFilter = input.bool(true, "Use Momentum Filter",
+                               tooltip="Only take trades when RSI shows oversold/overbought conditions")
+rsiPeriod = input.int(14, "RSI Period", minval=5, maxval=50)
+rsiOversold = input.int(30, "RSI Oversold", minval=20, maxval=40)
+rsiOverbought = input.int(70, "RSI Overbought", minval=60, maxval=80)
+
+// Trend Filter
+useTrendFilter = input.bool(true, "Use Trend Filter",
+                            tooltip="Filter trades based on longer-term trend")
+maPeriod = input.int(200, "Trend MA Period", minval=50, maxval=300)
+
+// Session Filter
+useSessionFilter = input.bool(false, "Use Session Filter")
+sessionStart = input.int(9, "Session Start Hour", minval=0, maxval=23)
+sessionEnd = input.int(16, "Session End Hour", minval=0, maxval=23)
+
+// ============================================================================
+// FIBONACCI CALCULATION
+// ============================================================================
+
+// Find swing high and swing low
+var float swingHigh = na
+var float swingLow = na
+var int swingHighBar = na
+var int swingLowBar = na
+
+// Calculate highest and lowest values over lookback period
+highestHigh = ta.highest(high, lookback)
+lowestLow = ta.lowest(low, lookback)
+
+// Update swing points when new extremes are reached
+if high == highestHigh
+    swingHigh := high
+    swingHighBar := bar_index
+
+if low == lowestLow
+    swingLow := low
+    swingLowBar := bar_index
+
+// Calculate Fibonacci levels
+fibRange = swingHigh - swingLow
+fib_0 = swingHigh
+fib_236 = swingHigh - (fibRange * 0.236)
+fib_382 = swingHigh - (fibRange * 0.382)
+fib_500 = swingHigh - (fibRange * 0.500)
+fib_618 = swingHigh - (fibRange * 0.618)
+fib_786 = swingHigh - (fibRange * 0.786)
+fib_1 = swingLow
+
+// Dynamic Fibonacci level based on user input
+fibEntryLevel = swingHigh - (fibRange * fibLevelEntry)
+fibExitLevel = swingHigh - (fibRange * fibLevelExit)
+
+// ============================================================================
+// INDICATORS
+// ============================================================================
+
+// RSI for momentum filter
+rsi = ta.rsi(close, rsiPeriod)
+
+// Moving Average for trend filter
+trendMA = ta.sma(close, maPeriod)
+
+// ATR for volatility-based stops
+atr = ta.atr(14)
+
+// ============================================================================
+// CONDITIONS
+// ============================================================================
+
+// Session filter
+inSession = true
+if useSessionFilter
+    currentHour = hour(time)
+    inSession := currentHour >= sessionStart and currentHour <= sessionEnd
+
+// Trend filter
+bullishTrend = not useTrendFilter or close > trendMA
+bearishTrend = not useTrendFilter or close < trendMA
+
+// Momentum filter
+oversoldCondition = not useMomentumFilter or rsi < rsiOversold
+overboughtCondition = not useMomentumFilter or rsi > rsiOverbought
+
+// Mean Reversion Entry Conditions
+// LONG: Price retraces to Fibonacci support level (mean reversion from oversold)
+longCondition = close <= fibEntryLevel and
+                close > swingLow and
+                oversoldCondition and
+                bullishTrend and
+                inSession and
+                bar_index > swingLowBar + 2  // Avoid entries right at swing formation
+
+// SHORT: Price retraces to Fibonacci resistance level (mean reversion from overbought)
+shortCondition = close >= (swingLow + fibRange * (1 - fibLevelEntry)) and
+                 close < swingHigh and
+                 overboughtCondition and
+                 bearishTrend and
+                 inSession and
+                 bar_index > swingHighBar + 2
+
+// ============================================================================
+// POSITION SIZING & RISK MANAGEMENT
+// ============================================================================
+
+// Calculate stop loss and take profit levels
+var float longStopLoss = na
+var float longTakeProfit = na
+var float shortStopLoss = na
+var float shortTakeProfit = na
+
+if longCondition and strategy.position_size == 0
+    longStopLoss := close * (1 - stopLossPercent / 100)
+    stopDistance = close - longStopLoss
+    longTakeProfit := close + (stopDistance * riskRewardRatio)
+
+if shortCondition and strategy.position_size == 0
+    shortStopLoss := close * (1 + stopLossPercent / 100)
+    stopDistance = shortStopLoss - close
+    shortTakeProfit := close - (stopDistance * riskRewardRatio)
+
+// ============================================================================
+// STRATEGY EXECUTION
+// ============================================================================
+
+// Entry orders
+if longCondition
+    strategy.entry("Long", strategy.long)
+
+if shortCondition
+    strategy.entry("Short", strategy.short)
+
+// Exit orders
+if strategy.position_size > 0  // Long position
+    strategy.exit("Long Exit", "Long",
+                  stop=longStopLoss,
+                  limit=longTakeProfit,
+                  trail_price=useTrailingStop ? na : na,
+                  trail_offset=useTrailingStop ? trailingStopPercent : na)
+
+if strategy.position_size < 0  // Short position
+    strategy.exit("Short Exit", "Short",
+                  stop=shortStopLoss,
+                  limit=shortTakeProfit,
+                  trail_price=useTrailingStop ? na : na,
+                  trail_offset=useTrailingStop ? trailingStopPercent)
+
+// ============================================================================
+// VISUALIZATION
+// ============================================================================
+
+// Plot Fibonacci levels
+plot(fib_0, "Fib 0%", color=color.new(color.red, 50), linewidth=1, style=plot.style_line)
+plot(fib_236, "Fib 23.6%", color=color.new(color.orange, 70), linewidth=1, style=plot.style_line)
+plot(fib_382, "Fib 38.2%", color=color.new(color.yellow, 70), linewidth=1, style=plot.style_line)
+plot(fib_500, "Fib 50%", color=color.new(color.green, 50), linewidth=2, style=plot.style_line)
+plot(fib_618, "Fib 61.8%", color=color.new(color.blue, 70), linewidth=1, style=plot.style_line)
+plot(fib_786, "Fib 78.6%", color=color.new(color.purple, 70), linewidth=1, style=plot.style_line)
+plot(fib_1, "Fib 100%", color=color.new(color.red, 50), linewidth=1, style=plot.style_line)
+
+// Plot entry/exit levels
+plot(fibEntryLevel, "Entry Level", color=color.new(color.lime, 30), linewidth=2, style=plot.style_circles)
+plot(fibExitLevel, "Exit Level", color=color.new(color.fuchsia, 30), linewidth=2, style=plot.style_circles)
+
+// Plot trend MA
+plot(trendMA, "Trend MA", color=color.new(color.white, 50), linewidth=2)
+
+// Plot stop loss and take profit for active positions
+if strategy.position_size > 0
+    line.new(bar_index[1], longStopLoss, bar_index, longStopLoss, color=color.red, width=2, style=line.style_dashed)
+    line.new(bar_index[1], longTakeProfit, bar_index, longTakeProfit, color=color.green, width=2, style=line.style_dashed)
+
+if strategy.position_size < 0
+    line.new(bar_index[1], shortStopLoss, bar_index, shortStopLoss, color=color.red, width=2, style=line.style_dashed)
+    line.new(bar_index[1], shortTakeProfit, bar_index, shortTakeProfit, color=color.green, width=2, style=line.style_dashed)
+
+// Background color for sessions
+bgcolor(inSession and useSessionFilter ? color.new(color.blue, 95) : na)
+
+// ============================================================================
+// PERFORMANCE METRICS TABLE
+// ============================================================================
+
+// Create table for performance metrics
+var table perfTable = table.new(position.top_right, 2, 7, bgcolor=color.new(color.black, 80),
+                                frame_color=color.gray, frame_width=1, border_color=color.gray, border_width=1)
+
+if barstate.islast
+    // Calculate approximate metrics (Note: Some metrics require backtesting to see actual values)
+    totalTrades = strategy.closedtrades
+    winningTrades = strategy.wintrades
+    losingTrades = strategy.losstrades
+    winRate = totalTrades > 0 ? (winningTrades / totalTrades) * 100 : 0
+    profitFactor = strategy.grossloss != 0 ? math.abs(strategy.grossprofit / strategy.grossloss) : 0
+    avgWin = winningTrades > 0 ? strategy.grossprofit / winningTrades : 0
+    avgLoss = losingTrades > 0 ? math.abs(strategy.grossloss / losingTrades) : 0
+
+    // Table headers and values
+    table.cell(perfTable, 0, 0, "Metric", text_color=color.white, bgcolor=color.new(color.gray, 50))
+    table.cell(perfTable, 1, 0, "Value", text_color=color.white, bgcolor=color.new(color.gray, 50))
+
+    table.cell(perfTable, 0, 1, "Total Trades", text_color=color.white)
+    table.cell(perfTable, 1, 1, str.tostring(totalTrades), text_color=color.yellow)
+
+    table.cell(perfTable, 0, 2, "Win Rate", text_color=color.white)
+    table.cell(perfTable, 1, 2, str.tostring(winRate, "#.##") + "%",
+               text_color=winRate >= 50 ? color.green : color.red)
+
+    table.cell(perfTable, 0, 3, "Profit Factor", text_color=color.white)
+    table.cell(perfTable, 1, 3, str.tostring(profitFactor, "#.##"),
+               text_color=profitFactor >= 1.5 ? color.green : color.orange)
+
+    table.cell(perfTable, 0, 4, "Net Profit", text_color=color.white)
+    table.cell(perfTable, 1, 4, str.tostring(strategy.netprofit, "#.##"),
+               text_color=strategy.netprofit > 0 ? color.green : color.red)
+
+    table.cell(perfTable, 0, 5, "Avg Win", text_color=color.white)
+    table.cell(perfTable, 1, 5, str.tostring(avgWin, "#.##"), text_color=color.green)
+
+    table.cell(perfTable, 0, 6, "Avg Loss", text_color=color.white)
+    table.cell(perfTable, 1, 6, str.tostring(avgLoss, "#.##"), text_color=color.red)
+
+// Alert conditions
+alertcondition(longCondition, title="Long Entry Signal", message="Fibonacci Mean Reversion: LONG signal at {{ticker}}")
+alertcondition(shortCondition, title="Short Entry Signal", message="Fibonacci Mean Reversion: SHORT signal at {{ticker}}")
