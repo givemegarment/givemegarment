@@ -14,32 +14,24 @@ strategy("Fibonacci Mean Reversion Strategy",
 // ============================================================================
 
 // Fibonacci Settings
-lookback = input.int(50, "Swing Lookback Period", minval=10, maxval=200,
-                     tooltip="Number of bars to look back for swing high/low detection")
-fibLevelEntry = input.float(0.618, "Fibonacci Entry Level", minval=0.236, maxval=0.786, step=0.001,
-                            tooltip="Fibonacci level to enter mean reversion trades (0.618 = 61.8% retracement)")
-fibLevelExit = input.float(0.236, "Fibonacci Exit Level", minval=0, maxval=0.5, step=0.001,
-                           tooltip="Fibonacci level to exit trades")
+lookback = input.int(50, "Swing Lookback Period", minval=10, maxval=200, tooltip="Number of bars to look back for swing high/low detection")
+fibLevelEntry = input.float(0.618, "Fibonacci Entry Level", minval=0.236, maxval=0.786, step=0.001, tooltip="Fibonacci level to enter mean reversion trades (0.618 = 61.8% retracement)")
+fibLevelExit = input.float(0.236, "Fibonacci Exit Level", minval=0, maxval=0.5, step=0.001, tooltip="Fibonacci level to exit trades")
 
 // Risk Management
-riskRewardRatio = input.float(2.5, "Risk/Reward Ratio", minval=1.0, maxval=5.0, step=0.1,
-                              tooltip="Target profit as multiple of stop loss distance")
-stopLossPercent = input.float(2.0, "Stop Loss %", minval=0.5, maxval=5.0, step=0.1,
-                              tooltip="Stop loss percentage from entry")
-useTrailingStop = input.bool(true, "Use Trailing Stop",
-                             tooltip="Enable trailing stop to lock in profits")
+riskRewardRatio = input.float(2.5, "Risk/Reward Ratio", minval=1.0, maxval=5.0, step=0.1, tooltip="Target profit as multiple of stop loss distance")
+stopLossPercent = input.float(2.0, "Stop Loss %", minval=0.5, maxval=5.0, step=0.1, tooltip="Stop loss percentage from entry")
+useTrailingStop = input.bool(true, "Use Trailing Stop", tooltip="Enable trailing stop to lock in profits")
 trailingStopPercent = input.float(1.5, "Trailing Stop %", minval=0.5, maxval=3.0, step=0.1)
 
 // Mean Reversion Filter
-useMomentumFilter = input.bool(true, "Use Momentum Filter",
-                               tooltip="Only take trades when RSI shows oversold/overbought conditions")
+useMomentumFilter = input.bool(true, "Use Momentum Filter", tooltip="Only take trades when RSI shows oversold/overbought conditions")
 rsiPeriod = input.int(14, "RSI Period", minval=5, maxval=50)
 rsiOversold = input.int(30, "RSI Oversold", minval=20, maxval=40)
 rsiOverbought = input.int(70, "RSI Overbought", minval=60, maxval=80)
 
 // Trend Filter
-useTrendFilter = input.bool(true, "Use Trend Filter",
-                            tooltip="Filter trades based on longer-term trend")
+useTrendFilter = input.bool(true, "Use Trend Filter", tooltip="Filter trades based on longer-term trend")
 maPeriod = input.int(200, "Trend MA Period", minval=50, maxval=300)
 
 // Session Filter
